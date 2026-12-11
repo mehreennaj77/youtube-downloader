@@ -1,0 +1,163 @@
+import json
+import os
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from zipfile import ZipFile
+
+from flask import Flask, abort, jsonify, render_template, request, send_file
+from media import AUDIO, VIDEO, HEIGHTS, source, options
+
+app = Flask(__name__, template_folder=".")
+app.config["MAX_CONTENT_LENGTH"] = 24000
+root = Path(tempfile.mkdtemp(prefix="public-media-"))
+jobs = {}
+lock = threading.Lock()
+busy = threading.BoundedSemaphore(1)
+
+
+def reap():
+    while True:
+        time.sleep(30)
+        with lock:
+            stale = [key for key, job in jobs.items() if job.get("expires", float("inf")) < time.monotonic()]
+            for key in stale:
+                del jobs[key]
+                shutil.rmtree(root / key, ignore_errors=True)
+
+
+threading.Thread(target=reap, daemon=True).start()
+
+
+def update(key, **fields):
+    with lock:
+        jobs[key].update(fields)
+
+
+def folder_bytes(folder):
+    size = 0
+    for path in folder.iterdir():
+        try:
+            size += path.stat().st_size
+        except FileNotFoundError:
+            continue  # FFmpeg and yt-dlp rename temporary files as they finish.
+    return size
+
+
+def run_link(args, folder, deadline):
+    with subprocess.Popen([sys.executable, "-m", "yt_dlp", *args], cwd=folder,
+                          start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+        try:
+            while proc.poll() is None:
+                if time.monotonic() > deadline or folder_bytes(folder) > 240 * 1024**2:
+                    raise ValueError("Time or storage limit reached.")
+                time.sleep(0.4)
+            return proc.returncode
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+
+
+def work(key, links, ext, quality, playlists):
+    folder = root / key
+    files = []
+    notices = []
+    deadline = time.monotonic() + 600
+    try:
+        for index, (platform, url) in enumerate(links, 1):
+            update(key, message=f"{platform} · link {index} of {len(links)}")
+            part = folder / str(index)
+            part.mkdir()
+            code = run_link(options(platform, ext, quality, playlists) + ["--", url], part, deadline)
+            manifest = part / "completed.jsonl"
+            produced = []
+            if manifest.exists():
+                for line in manifest.read_text().splitlines():
+                    path = (part / json.loads(line)).resolve()
+                    if path.parent == part and path.is_file() and path not in produced:
+                        produced.append(path)
+            files.extend(produced)
+            if code or not produced:
+                notices.append(f"Link {index}: some or all items were unavailable, restricted, or had no matching format.")
+            if sum(p.stat().st_size for p in files) > 200 * 1024**2:
+                raise ValueError("Batch exceeds 200 MB. Try fewer links or a lower quality.")
+            for p in part.iterdir():
+                if p.is_file() and p not in produced:
+                    p.unlink()
+        if not files:
+            raise ValueError("No eligible public media matched the request.")
+        if len(files) == 1:
+            result = files[0]
+        else:
+            result = folder / "media.zip"
+            with ZipFile(result, "w") as archive:
+                for path in files:
+                    archive.write(path, path.relative_to(folder))
+            for path in files:
+                path.unlink()
+        update(key, state="ready", message=f"{len(files)} file(s) ready.", file=result, notices=notices)
+    except Exception as err:
+        shutil.rmtree(folder, ignore_errors=True)
+        update(key, state="failed", message=str(err) if isinstance(err, ValueError) else "Processing failed.", notices=notices)
+    finally:
+        update(key, expires=time.monotonic() + 600)
+        busy.release()
+
+
+@app.get("/")
+def home():
+    return render_template("index.html", audio=AUDIO, video=VIDEO, heights=HEIGHTS)
+
+
+@app.get("/healthz")
+def health():
+    return {"ok": True}
+
+
+@app.post("/jobs")
+def create():
+    data = request.form
+    try:
+        links = list(dict.fromkeys(source(s.strip()) for s in data.get("links", "").splitlines() if s.strip()))
+        if not 1 <= len(links) <= 5:
+            raise ValueError("Enter 1–5 links, one per line.")
+        ext, quality = data.get("format"), data.get("quality")
+        if ext not in AUDIO + VIDEO or quality not in HEIGHTS:
+            raise ValueError("Choose a listed format and quality.")
+    except ValueError as err:
+        return jsonify(error=str(err)), 400
+    if not busy.acquire(blocking=False):
+        return jsonify(error="Another batch is running. Try again shortly."), 429
+    with lock:
+        if sum(j["state"] == "ready" for j in jobs.values()) >= 2:
+            busy.release()
+            return jsonify(error="Storage is full. Try again in ten minutes."), 429
+        key = secrets.token_urlsafe(24)
+        (root / key).mkdir()
+        jobs[key] = {"state": "running", "message": "Starting…"}
+    threading.Thread(target=work, args=(key, links, ext, quality, data.get("playlist") == "on"), daemon=True).start()
+    return jsonify(id=key), 202
+
+
+@app.get("/jobs/<key>")
+def status(key):
+    with lock:
+        job = jobs.get(key)
+        if job is None:
+            abort(404)
+        return {k: v for k, v in job.items() if k in {"state", "message", "notices"}}
+
+
+@app.get("/jobs/<key>/file")
+def download(key):
+    with lock:
+        job = jobs.get(key)
+        if not job or job["state"] != "ready":
+            abort(404)
+        return send_file(job["file"], as_attachment=True, max_age=0)
