@@ -60,6 +60,22 @@ def options(platform, extension, quality, playlists, selector=None):
     return cmd
 
 
+def failure_kind(stderr):
+    message = stderr.lower()
+    if any(term in message for term in ("429", "too many requests", "rate limit")):
+        return "rate_limit"
+    if any(term in message for term in ("not a bot", "sign in", "log in", "login",
+                                         "403 forbidden", "http error 403", "private video",
+                                         "members-only", "password-protected", "drm protected")):
+        return "restricted"
+    if any(term in message for term in ("timed out", "timeout", "connection reset",
+                                         "remote end closed", "temporary failure",
+                                         "http error 500", "http error 502", "http error 503",
+                                         "http error 504", "unable to download fragment")):
+        return "temporary"
+    return "unavailable"
+
+
 def inspect_link(platform, url):
     # Keep inspection metadata-only and apply the same public visibility rules as downloads.
     args = options(platform, "original", "best", False)
@@ -68,18 +84,23 @@ def inspect_link(platform, url):
     formats = "%(formats.:.{format_id,ext,vcodec,acodec,height,fps,abr,has_drm,filesize})j"
     cmd = [sys.executable, "-m", "yt_dlp", *args, "--simulate", "--playlist-end", "1",
            "--print", fields, "--print", formats, "--", url]
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=65)
-    except subprocess.TimeoutExpired:
-        return {"state": "failed", "error": "The provider took too long. Try again shortly."}
-    lines = proc.stdout.splitlines()
-    if len(lines) < 2:
-        err = proc.stderr.lower()
-        if any(word in err for word in ("sign in", "not a bot", "403", "429", "login")):
-            reason = "The provider declined anonymous access from this server."
-        else:
-            reason = "No public download variants were returned for this link."
-        return {"state": "failed", "error": reason}
+    for attempt in range(2):
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=28)
+            lines = proc.stdout.splitlines()
+            if len(lines) >= 2:
+                break
+            kind = failure_kind(proc.stderr)
+        except subprocess.TimeoutExpired:
+            kind = "temporary"
+        if kind != "temporary" or attempt == 1:
+            messages = {
+                "restricted": f"{platform} requires sign-in or denied anonymous access from Render.",
+                "rate_limit": f"{platform} is limiting requests from Render. Try again later.",
+                "temporary": f"{platform} did not respond after two attempts.",
+                "unavailable": "No public download variants were returned for this link.",
+            }
+            return {"state": "failed", "error": messages[kind], "reason": kind}
     item = json.loads(lines[0])
     choices = []
     streams = json.loads(lines[1])

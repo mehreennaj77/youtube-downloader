@@ -30,7 +30,7 @@ async function post(path,params){const response=await fetch(path,{method:'POST',
 async function download(links,format='original',variant='',playlist=false){
  if(downloading)return;downloading=true;document.querySelectorAll('#results button').forEach(b=>b.disabled=true);job.textContent='Preparing your download…';job.scrollIntoView({block:'nearest'});
  try{const start=await post('/jobs',{links,format,variant,quality:'best',playlist:playlist?'on':''});const path='/jobs/'+start.id;
- while(true){await delay(1500);const r=await fetch(path,{cache:'no-store'});if(!r.ok)throw Error('Download expired or service restarted.');const data=await r.json();job.textContent=[data.message,...(data.notices||[])].join(' ');if(data.state==='failed')break;if(data.state==='ready'){const a=element('a','Save download ↓','dl');a.href=path+'/file';job.append(element('br'),a);break}}}
+ while(true){await delay(1500);const r=await fetch(path,{cache:'no-store'});if(!r.ok)throw Error('Download expired or service restarted.');const data=await r.json();job.textContent=[data.message,...(data.notices||[])].join(' ');if(data.state==='failed'){if(variant)job.append(action('Try best available format',null,()=>download(links,format,'',playlist)));break}if(data.state==='ready'){const a=element('a','Save download ↓','dl');a.href=path+'/file';job.append(element('br'),a);break}}}
  catch(e){job.textContent=e.message}finally{downloading=false;document.querySelectorAll('#results button').forEach(b=>b.disabled=false)}
 }
 function show(card,data,url){
@@ -53,7 +53,16 @@ async function inspect(rev){
  const ready=[];hero.dataset.effect=['pulse','scan','glow'][Math.floor(Math.random()*3)];hero.classList.add('scanning');
  try{for(const link of lines){if(rev!==version)return;const card=element('article',null,'card');results.append(card);let note;
  try{const url=new URL(link);const [name,color]=provider(url);card.style.setProperty('--accent',color);hero.style.setProperty('--accent',color);card.append(element('div',name,'provider'));note=element('p','Checking public formats…','note');note.setAttribute('role','status');card.append(note);
- for(let i=0;i<90;i++){const data=await post('/inspect',{link});if(rev!==version)return;if(data.state==='failed')throw Error(data.error);if(data.state==='ready'){note.remove();show(card,data,link);ready.push(link);break}if(i===89)throw Error('Inspection timed out.');await delay(1100);if(rev!==version)return}
+ for(let i=0;i<90;i++){const data=await post('/inspect',{link});if(rev!==version)return;if(data.state==='failed'){
+  note.remove();card.append(element('p',data.error,'note'));
+  if(data.reason!=='restricted')card.append(action('Retry',null,schedule));
+  const original=element('a','Open on '+name,'dl');original.href=url.href;original.target='_blank';original.rel='noopener noreferrer';card.append(original);
+  if(data.reason==='restricted'&&name==='YouTube'){
+    const studio=element('a','Download your own uploads in YouTube Studio','dl');
+    studio.href='https://studio.youtube.com/';studio.target='_blank';studio.rel='noopener noreferrer';card.append(studio);
+  }
+  break;
+ }if(data.state==='ready'){note.remove();show(card,data,link);ready.push(link);break}if(i===89)throw Error('Inspection timed out.');await delay(1100);if(rev!==version)return}
  }catch(e){if(rev!==version)return;if(note)note.remove();card.append(element('p',e instanceof TypeError?'Enter a complete HTTPS link.':e.message,'note'),action('Retry',null,schedule))}
  }
  if(ready.length>1)results.prepend(action('Download batch','Best available · '+ready.length+' links',()=>download(ready.join('\n'),'original','',true)));

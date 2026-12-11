@@ -13,7 +13,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from flask import Flask, abort, jsonify, render_template, request, send_file
-from media import AUDIO, VIDEO, HEIGHTS, source, options, inspect_link
+from media import AUDIO, VIDEO, HEIGHTS, source, options, inspect_link, failure_kind
 
 app = Flask(__name__, template_folder=".")
 app.config["MAX_CONTENT_LENGTH"] = 24000
@@ -52,8 +52,8 @@ def folder_bytes(folder):
 
 
 def run_link(args, folder, deadline):
-    with subprocess.Popen([sys.executable, "-m", "yt_dlp", *args], cwd=folder,
-                          start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+    with (folder / "extractor.log").open("wb") as log, subprocess.Popen([sys.executable, "-m", "yt_dlp", *args], cwd=folder,
+                          start_new_session=True, stdout=subprocess.DEVNULL, stderr=log) as proc:
         try:
             while proc.poll() is None:
                 if time.monotonic() > deadline or folder_bytes(folder) > 240 * 1024**2:
@@ -75,8 +75,14 @@ def work(key, links, ext, quality, playlists, selector=None):
             update(key, message=f"{platform} · link {index} of {len(links)}")
             part = folder / str(index)
             part.mkdir()
-            code = run_link(options(platform, ext, quality, playlists, selector) + ["--", url], part, deadline)
+            args = options(platform, ext, quality, playlists, selector)
+            code = run_link(args + ["--", url], part, deadline)
             manifest = part / "completed.jsonl"
+            kind = failure_kind((part / "extractor.log").read_text(errors="replace"))
+            if code and not manifest.exists() and kind == "temporary":
+                update(key, message=f"{platform} · retrying interrupted transfer")
+                code = run_link(args + ["--downloader", "m3u8:ffmpeg", "--", url], part, deadline)
+                kind = failure_kind((part / "extractor.log").read_text(errors="replace"))
             produced = []
             if manifest.exists():
                 for line in manifest.read_text().splitlines():
@@ -85,7 +91,12 @@ def work(key, links, ext, quality, playlists, selector=None):
                         produced.append(path)
             files.extend(produced)
             if code or not produced:
-                notices.append(f"Link {index}: some or all items were unavailable, restricted, or had no matching format.")
+                message = {
+                    "restricted": f"{platform} denied anonymous access for some or all items.",
+                    "rate_limit": f"{platform} is limiting requests. Try again later.",
+                    "temporary": "The transfer was interrupted. Try again shortly.",
+                }.get(kind, "Some or all items were unavailable or had no matching format.")
+                notices.append(f"Link {index} · {message}")
             if sum(p.stat().st_size for p in files) > 200 * 1024**2:
                 raise ValueError("Batch exceeds 200 MB. Try fewer links or a lower quality.")
             for p in part.iterdir():
