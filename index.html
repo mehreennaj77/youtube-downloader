@@ -1,30 +1,64 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Public Media Desk</title>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#10151a"><title>Public Media Desk</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f0f3ee;color:#172c29;font:16px/1.55 "DM Sans",system-ui,sans-serif}main{max-width:740px;margin:6vh auto;padding:24px}h1{font-size:clamp(36px,8vw,62px);letter-spacing:-.065em;line-height:1.05;margin:.4em 0}p{color:#455955}form,aside{border:1px solid #c4d1c8;background:#fffef9;padding:clamp(18px,4vw,32px);border-radius:14px}label{font-weight:650;display:block}textarea,select{display:block;margin:7px 0 16px;width:100%;font:inherit;padding:11px;border:1px solid #84978f;border-radius:6px;background:white}textarea{min-height:126px}.row{display:grid;grid-template-columns:1fr 1fr;gap:16px}.check{font-weight:450}button,a{display:inline-block;background:#195947;color:white;font:inherit;font-weight:bold;padding:12px 20px;border:0;border-radius:7px;cursor:pointer}button{margin-top:20px}button:disabled{opacity:.6}small{display:block;margin:12px 0;color:#455955}aside{margin-top:15px}aside:empty{display:none}@media(max-width:480px){main{padding:15px}.row{grid-template-columns:1fr;gap:0}}
-</style><main><h1>Public Media Desk</h1><p>Download public media from YouTube, Facebook and Wikimedia Commons.</p>
-<form id="form"><label>Media links<textarea name="links" required placeholder="Paste one HTTPS link per line"></textarea></label>
-<div class="row"><label>Output format<select name="format"><optgroup label="Video">{% for x in video %}<option value="{{x}}">{{'Source format' if x=='original' else x|upper}}</option>{% endfor %}</optgroup><optgroup label="Audio only">{% for x in audio %}<option value="{{x}}">{{x|upper}}</option>{% endfor %}</optgroup></select></label>
-<label>Maximum video quality<select name="quality">{% for h in heights %}<option value="{{h}}">{{'Best available' if h=='best' else h+'p'}}</option>{% endfor %}</select></label></div>
-<label class="check"><input type="checkbox" name="playlist"> Include playlist items (first 10 per link)</label>
-<small>Up to 5 links and 200 MB per batch. Multiple files arrive as a ZIP. Download links expire after 10 minutes. Use media you have permission to save.</small>
-<button>Prepare download</button></form><aside id="status" role="status" aria-live="polite"></aside></main>
+:root{color-scheme:dark;--ink:#f1f4ea;--muted:#adb9b6;--mint:#bcf77a;--accent:var(--mint);--line:#35403f}*{box-sizing:border-box}
+body{margin:0;background:#10151a;color:var(--ink);font:16px/1.5 "DM Sans",system-ui,sans-serif;min-height:100vh}
+main,header>div{max-width:960px;margin:auto}header{border-bottom:1px solid var(--line)}header>div{display:flex;align-items:center;gap:12px;padding:18px 32px;font-weight:700;letter-spacing:-.03em}
+.logo{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:9px;background:var(--mint);color:#152113}.logo svg{width:19px}main{padding:clamp(32px,7vw,82px) 32px}
+.hero{position:relative;isolation:isolate;overflow:hidden;padding:clamp(24px,5vw,54px);border:1px solid #44514e;border-radius:24px;background:radial-gradient(ellipse at 100% 0%,#324237 0%,transparent 60%),#1b2326}
+h1{font-size:clamp(38px,7vw,76px);line-height:.99;letter-spacing:-.07em;margin:0 0 18px;max-width:690px}.hero p{color:#becbc4;margin:0 0 30px;max-width:450px}
+.wave{position:absolute;z-index:-1;top:18px;right:-12px;width:31%;height:125px;display:flex;align-items:center;gap:4px;opacity:.28;transform:rotate(-12deg);mask-image:linear-gradient(90deg,transparent,#000 35%)}.wave i{background:var(--accent);flex:1;border-radius:8px}
+label{display:block;font-size:.85rem;font-weight:650;margin-bottom:9px}.inputwrap{border:1px solid #647367;border-radius:14px;display:flex;align-items:center;gap:16px;background:#101719;padding:13px 18px}.inputwrap:focus-within{outline:2px solid var(--accent);outline-offset:3px}.chain{color:var(--accent);font-size:24px}textarea{width:100%;display:block;min-height:30px;max-height:120px;resize:vertical;font:inherit;color:var(--ink);border:0;background:transparent;outline:0;padding:2px 0}textarea::placeholder{color:#95a49b}
+.sources{display:flex;gap:7px 18px;flex-wrap:wrap;font-size:.79rem;color:var(--muted);margin-top:16px}.sources b{margin-right:5px;color:#ff877d}.sources span:nth-child(2) b{color:#8fb1ff}.sources span:nth-child(3) b{color:#a2ddb6}
+.scanning[data-effect=pulse] .wave i{animation:pulse 1s ease-in-out infinite alternate}.scanning[data-effect=scan] .wave{animation:scan 1.6s ease-in-out infinite alternate}.scanning[data-effect=glow] .inputwrap{animation:glow 1.4s ease-in-out infinite alternate}@keyframes pulse{to{transform:scaleY(.32)}}@keyframes scan{to{transform:translateX(-28px) rotate(-12deg)}}@keyframes glow{to{box-shadow:0 0 18px color-mix(in srgb,var(--accent) 33%,transparent)}}@media(prefers-reduced-motion:reduce){*,*:before{animation:none!important;transition:none!important}}
+#results{display:grid;gap:14px;margin-top:20px}.card,#job{border:1px solid var(--line);border-radius:18px;padding:22px;background:#192024}.provider{font:600 .76rem/1.5 "IBM Plex Mono",monospace;color:var(--accent)}h2{margin:8px 0 16px;font-size:clamp(21px,4vw,30px);line-height:1.2;letter-spacing:-.045em;overflow-wrap:anywhere}h3,summary{font-size:.94rem;margin:16px 0 10px}.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr));gap:8px}button,a.dl{font:inherit;cursor:pointer;border:1px solid #465451;border-radius:10px;background:#222d2d;color:var(--ink);text-align:left;padding:10px 14px}button:hover,a.dl:hover{border-color:var(--accent)}button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}button:disabled{opacity:.55;cursor:wait}button strong,button small{display:block}small,.note{color:var(--muted)}.note{margin:8px 0;font-size:.88rem}summary{cursor:pointer}#job{margin-top:16px}#job:empty{display:none}.dl{display:inline-block;text-decoration:none;margin:8px 0 0}footer{color:var(--muted);font-size:.78rem;margin:20px 3px}@media(max-width:540px){main{padding:28px 14px}header>div{padding:14px 20px}.hero,.card{padding:20px}.wave{opacity:.13}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style></head><body>
+<header><div><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 2v13m-5-5 5 5 5-5M4 16v5h16v-5"/></svg></span>Public Media Desk</div></header>
+<main><section class="hero" id="hero"><div class="wave" aria-hidden="true">{% for h in [12,22,35,26,46,64,40,54,82,98,68,50,37,61,90,77,53,38,22,34,56,72,42,25] %}<i style="height:{{h}}%;animation-delay:-{{loop.index*73}}ms"></i>{% endfor %}</div>
+<h1>Download public media.</h1><p>Paste a link to see its available video and audio formats.</p><label for="links">Media link</label><div class="inputwrap"><span class="chain" aria-hidden="true">↗</span><textarea id="links" rows="1" placeholder="Paste a video or playlist link…" spellcheck="false" autocapitalize="off" aria-describedby="help"></textarea></div>
+<div class="sources"><span><b>●</b>YouTube</span><span><b>●</b>Facebook</span><span><b>●</b>Wikimedia Commons</span></div></section>
+<section id="results" aria-label="Download options"></section><div id="job" role="status"></div><footer id="help">Up to 5 links, one per line · First 10 items per playlist · Downloads expire in 10 minutes</footer></main>
 <script>
-const form=document.querySelector('form'), statusBox=document.querySelector('aside'), button=form.querySelector('button');
-form.elements.format.onchange=()=>{form.elements.quality.disabled=form.elements.format.selectedOptions[0].parentElement.label==='Audio only'};
-form.onsubmit=async event=>{
- event.preventDefault();button.disabled=true;statusBox.textContent='Submitting…';
- try {
-  const data=new FormData(form);if(!data.has('quality')) data.set('quality','best');
-  const start=await fetch('/jobs',{method:'POST',body:data});const result=await start.json();
-  if(!start.ok)throw Error(result.error||'Could not start.');
-  const path='/jobs/'+result.id;
-  while(true){
-   const response=await fetch(path,{cache:'no-store'});if(!response.ok)throw Error('This batch expired or the service restarted.');
-   const job=await response.json();statusBox.textContent=[job.message,...(job.notices||[])].join(' ');
-   if(job.state==='ready'){const a=document.createElement('a');a.href=path+'/file';a.textContent='Download';statusBox.append(document.createElement('br'),a);break}
-   if(job.state==='failed')break;
-   await new Promise(resolve=>setTimeout(resolve,1500));
-  }
- }catch(error){statusBox.textContent=error.message}finally{button.disabled=false}
-};
-</script></html>
+const input=document.querySelector('#links'), hero=document.querySelector('#hero'), results=document.querySelector('#results'), job=document.querySelector('#job');
+const audio={{audio|tojson}}, video={{video|tojson}};
+let version=0,timer,downloading=false;
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function element(tag,text,cls){const el=document.createElement(tag);if(text)el.textContent=text;if(cls)el.className=cls;return el}
+function provider(url){const host=url.hostname; if(/^(?:(?:www|m|music)\.)?youtube\.com$/.test(host)||host==='youtu.be')return ['YouTube','#ff9c8b'];if(/^(?:(?:www|m)\.)?facebook\.com$/.test(host)||host==='fb.watch')return ['Facebook','#9abaff'];if(host==='commons.wikimedia.org')return ['Wikimedia Commons','#adeda5'];throw Error('Use a YouTube, Facebook or Wikimedia Commons link.')}
+function action(title,detail,fn){const btn=element('button');btn.append(element('strong',title));if(detail)btn.append(element('small',detail));btn.disabled=downloading;btn.onclick=fn;return btn}
+async function post(path,params){const response=await fetch(path,{method:'POST',body:new URLSearchParams(params)});let data;try{data=await response.json()}catch{throw Error('The server could not respond. Try again shortly.')}if(!response.ok)throw Error(data.error||'Request failed.');return data}
+async function download(links,format='original',variant='',playlist=false){
+ if(downloading)return;downloading=true;document.querySelectorAll('#results button').forEach(b=>b.disabled=true);job.textContent='Preparing your download…';job.scrollIntoView({block:'nearest'});
+ try{const start=await post('/jobs',{links,format,variant,quality:'best',playlist:playlist?'on':''});const path='/jobs/'+start.id;
+ while(true){await delay(1500);const r=await fetch(path,{cache:'no-store'});if(!r.ok)throw Error('Download expired or service restarted.');const data=await r.json();job.textContent=[data.message,...(data.notices||[])].join(' ');if(data.state==='failed')break;if(data.state==='ready'){const a=element('a','Save download ↓','dl');a.href=path+'/file';job.append(element('br'),a);break}}}
+ catch(e){job.textContent=e.message}finally{downloading=false;document.querySelectorAll('#results button').forEach(b=>b.disabled=false)}
+}
+function show(card,data,url){
+ card.append(element('h2',data.title));
+ if(data.playlist){card.append(action('Download playlist','Best available · up to 10 items',()=>download(url,'original','',true)),element('p','Source variants below apply to the previewed item.','note'))}
+ for(const group of ['Video','Audio']){
+  const choices=data.variants.filter(v=>v.group===group);if(!choices.length)continue;
+  card.append(element('h3',group+' variants'));const list=element('div',null,'tiles');card.append(list);
+  for(const v of choices)list.append(action(v.title,v.detail,()=>download(data.item,'original',v.variant)));
+ }
+ const hasVideo=data.variants.some(v=>v.group==='Video');
+ const hasAudio=data.variants.some(v=>v.group==='Audio'||!v.detail.endsWith('silent')&&!v.detail.includes('silent ·'));
+ const formats=[...(hasVideo?video.filter(x=>x!=='original'):[]),...(hasAudio?audio:[])];
+ const more=element('details');more.append(element('summary','Convert to another format'));const list=element('div',null,'tiles');more.append(list);card.append(more);
+ for(const fmt of formats)list.append(action(fmt.toUpperCase(),null,()=>download(data.item,fmt)));
+}
+async function inspect(rev){
+ const lines=[...new Set(input.value.trim().split(/\n/).map(s=>s.trim()).filter(Boolean))];if(!lines.length)return;
+ if(lines.length>5){results.append(element('p','Enter up to five links, one per line.','note'));return}
+ const ready=[];hero.dataset.effect=['pulse','scan','glow'][Math.floor(Math.random()*3)];hero.classList.add('scanning');
+ try{for(const link of lines){if(rev!==version)return;const card=element('article',null,'card');results.append(card);let note;
+ try{const url=new URL(link);const [name,color]=provider(url);card.style.setProperty('--accent',color);hero.style.setProperty('--accent',color);card.append(element('div',name,'provider'));note=element('p','Checking public formats…','note');note.setAttribute('role','status');card.append(note);
+ for(let i=0;i<90;i++){const data=await post('/inspect',{link});if(rev!==version)return;if(data.state==='failed')throw Error(data.error);if(data.state==='ready'){note.remove();show(card,data,link);ready.push(link);break}if(i===89)throw Error('Inspection timed out.');await delay(1100);if(rev!==version)return}
+ }catch(e){if(rev!==version)return;if(note)note.remove();card.append(element('p',e instanceof TypeError?'Enter a complete HTTPS link.':e.message,'note'),action('Retry',null,schedule))}
+ }
+ if(ready.length>1)results.prepend(action('Download batch','Best available · '+ready.length+' links',()=>download(ready.join('\n'),'original','',true)));
+ }finally{if(rev===version)hero.classList.remove('scanning')}
+}
+function schedule(){const rev=++version;clearTimeout(timer);hero.classList.remove('scanning');hero.style.removeProperty('--accent');results.replaceChildren();timer=setTimeout(()=>inspect(rev),350)}
+input.addEventListener('input',schedule);
+</script></body></html>

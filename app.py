@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -12,7 +13,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from flask import Flask, abort, jsonify, render_template, request, send_file
-from media import AUDIO, VIDEO, HEIGHTS, source, options
+from media import AUDIO, VIDEO, HEIGHTS, source, options, inspect_link
 
 app = Flask(__name__, template_folder=".")
 app.config["MAX_CONTENT_LENGTH"] = 24000
@@ -64,7 +65,7 @@ def run_link(args, folder, deadline):
                 os.killpg(proc.pid, signal.SIGKILL)
 
 
-def work(key, links, ext, quality, playlists):
+def work(key, links, ext, quality, playlists, selector=None):
     folder = root / key
     files = []
     notices = []
@@ -74,7 +75,7 @@ def work(key, links, ext, quality, playlists):
             update(key, message=f"{platform} · link {index} of {len(links)}")
             part = folder / str(index)
             part.mkdir()
-            code = run_link(options(platform, ext, quality, playlists) + ["--", url], part, deadline)
+            code = run_link(options(platform, ext, quality, playlists, selector) + ["--", url], part, deadline)
             manifest = part / "completed.jsonl"
             produced = []
             if manifest.exists():
@@ -120,6 +121,43 @@ def health():
     return {"ok": True}
 
 
+scan_slot = threading.BoundedSemaphore(2)
+scans = {}
+
+
+@app.post("/inspect")
+def inspect_media():
+    try:
+        platform, url = source(request.form.get("link", "").strip())
+    except ValueError as err:
+        return jsonify(error=str(err)), 400
+    with lock:
+        now = time.monotonic()
+        for old in [u for u, entry in scans.items() if entry["expires"] < now]:
+            del scans[old]
+        if url in scans:
+            return jsonify(scans[url]["result"])
+        if not scan_slot.acquire(blocking=False):
+            return jsonify(error="Two links are being checked. Try again shortly."), 429
+        if len(scans) >= 120:
+            del scans[next(iter(scans))]
+        scans[url] = {"expires": now + 180, "result": {"state": "checking", "provider": platform}}
+
+    def scan():
+        try:
+            result = inspect_link(platform, url)
+        except Exception:
+            result = {"state": "failed", "error": "The provider did not return public formats. Try another public link."}
+        finally:
+            scan_slot.release()
+        with lock:
+            scans[url] = {"expires": time.monotonic() + (120 if result["state"] == "ready" else 15),
+                          "result": dict(result, provider=platform)}
+
+    threading.Thread(target=scan, daemon=True).start()
+    return jsonify(state="checking", provider=platform), 202
+
+
 @app.post("/jobs")
 def create():
     data = request.form
@@ -127,6 +165,9 @@ def create():
         links = list(dict.fromkeys(source(s.strip()) for s in data.get("links", "").splitlines() if s.strip()))
         if not 1 <= len(links) <= 5:
             raise ValueError("Enter 1–5 links, one per line.")
+        selector = data.get("variant") or None
+        if selector and (len(links) != 1 or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}(?:\+ba)?", selector)):
+            raise ValueError("Choose a valid source variant.")
         ext, quality = data.get("format"), data.get("quality")
         if ext not in AUDIO + VIDEO or quality not in HEIGHTS:
             raise ValueError("Choose a listed format and quality.")
@@ -141,7 +182,7 @@ def create():
         key = secrets.token_urlsafe(24)
         (root / key).mkdir()
         jobs[key] = {"state": "running", "message": "Starting…"}
-    threading.Thread(target=work, args=(key, links, ext, quality, data.get("playlist") == "on"), daemon=True).start()
+    threading.Thread(target=work, args=(key, links, ext, quality, data.get("playlist") == "on", selector), daemon=True).start()
     return jsonify(id=key), 202
 
 
