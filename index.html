@@ -16,7 +16,7 @@ label{display:block;font-size:.85rem;font-weight:650;margin-bottom:9px}.inputwra
 <header><div><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 2v13m-5-5 5 5 5-5M4 16v5h16v-5"/></svg></span>Public Media Desk</div></header>
 <main><section class="hero" id="hero"><div class="wave" aria-hidden="true">{% for h in [12,22,35,26,46,64,40,54,82,98,68,50,37,61,90,77,53,38,22,34,56,72,42,25] %}<i style="height:{{h}}%;animation-delay:-{{loop.index*73}}ms"></i>{% endfor %}</div>
 <h1>Download public media.</h1><p>Paste a link to see its available video and audio formats.</p><label for="links">Media link</label><div class="inputwrap"><span class="chain" aria-hidden="true">↗</span><textarea id="links" rows="1" placeholder="Paste a video or playlist link…" spellcheck="false" autocapitalize="off" aria-describedby="help"></textarea></div>
-<div class="sources"><span><b>●</b>YouTube</span><span><b>●</b>Facebook</span><span><b>●</b>Wikimedia Commons</span></div></section>
+<div class="sources"><span><b>●</b>YouTube</span><span><b>●</b>Facebook</span><span><b>●</b>Wikimedia Commons</span><span><b>●</b>Blender</span></div></section>
 <section id="results" aria-label="Download options"></section><div id="job" role="status"></div><footer id="help">Up to 5 links, one per line · First 10 items per playlist · Downloads expire in 10 minutes</footer></main>
 <script>
 const input=document.querySelector('#links'), hero=document.querySelector('#hero'), results=document.querySelector('#results'), job=document.querySelector('#job');
@@ -24,7 +24,7 @@ const audio={{audio|tojson}}, video={{video|tojson}};
 let version=0,timer,downloading=false;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function element(tag,text,cls){const el=document.createElement(tag);if(text)el.textContent=text;if(cls)el.className=cls;return el}
-function provider(url){const host=url.hostname; if(/^(?:(?:www|m|music)\.)?youtube\.com$/.test(host)||host==='youtu.be')return ['YouTube','#ff9c8b'];if(/^(?:(?:www|m)\.)?facebook\.com$/.test(host)||host==='fb.watch')return ['Facebook','#9abaff'];if(host==='commons.wikimedia.org')return ['Wikimedia Commons','#adeda5'];throw Error('Use a YouTube, Facebook or Wikimedia Commons link.')}
+function provider(url){const host=url.hostname; if(/^(?:(?:www|m|music)\.)?youtube\.com$/.test(host)||host==='youtu.be')return ['YouTube','#ff9c8b'];if(/^(?:(?:www|m)\.)?facebook\.com$/.test(host)||host==='fb.watch')return ['Facebook','#9abaff'];if((host==='commons.wikimedia.org'||host==='upload.wikimedia.org'))return ['Wikimedia Commons','#adeda5'];if(host==='download.blender.org')return ['Blender','#ffbc80'];throw Error('Use a YouTube, Facebook, Wikimedia Commons or Blender link.')}
 function action(title,detail,fn){const btn=element('button');btn.append(element('strong',title));if(detail)btn.append(element('small',detail));btn.disabled=downloading;btn.onclick=fn;return btn}
 async function post(path,params){const response=await fetch(path,{method:'POST',body:new URLSearchParams(params)});let data;try{data=await response.json()}catch{throw Error('The server could not respond. Try again shortly.')}if(!response.ok)throw Error(data.error||'Request failed.');return data}
 async function download(links,format='original',variant='',playlist=false){
@@ -41,6 +41,7 @@ function show(card,data,url){
   card.append(element('h3',group+' variants'));const list=element('div',null,'tiles');card.append(list);
   for(const v of choices)list.append(action(v.title,v.detail,()=>download(data.item,'original',v.variant)));
  }
+ if(data.direct)return;
  const hasVideo=data.variants.some(v=>v.group==='Video');
  const hasAudio=data.variants.some(v=>v.group==='Audio'||!v.detail.endsWith('silent')&&!v.detail.includes('silent ·'));
  const formats=[...(hasVideo?video.filter(x=>x!=='original'):[]),...(hasAudio?audio:[])];
@@ -57,6 +58,10 @@ async function inspect(rev){
   note.remove();card.append(element('p',data.error,'note'));
   if(data.reason!=='restricted')card.append(action('Retry',null,schedule));
   const original=element('a','Open on '+name,'dl');original.href=url.href;original.target='_blank';original.rel='noopener noreferrer';card.append(original);
+  if(data.reason==='rate_limit'&&name==='YouTube'){
+    const local=element('a','Run the downloader locally','dl');
+    local.href='https://github.com/mehreennaj77/youtube-downloader#run-locally';local.target='_blank';local.rel='noopener noreferrer';card.append(local);
+  }
   if(data.reason==='restricted'&&name==='YouTube'){
     const studio=element('a','Download your own uploads in YouTube Studio','dl');
     studio.href='https://studio.youtube.com/';studio.target='_blank';studio.rel='noopener noreferrer';card.append(studio);

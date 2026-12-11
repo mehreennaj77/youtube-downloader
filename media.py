@@ -2,7 +2,9 @@ import json
 import re
 import subprocess
 import sys
-from urllib.parse import urlsplit, parse_qs, urlencode
+import time
+from urllib.parse import urlsplit, parse_qs, urlencode, unquote
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 AUDIO = ("mp3", "m4a", "aac", "opus", "vorbis", "wav", "flac", "alac")
 VIDEO = ("original", "mp4", "webm", "mkv", "mov", "avi", "flv", "gif")
@@ -14,6 +16,8 @@ def source(link):
     if p.scheme != "https" or p.username or p.password or p.port or len(link) > 2048:
         raise ValueError("Enter an HTTPS video or playlist link.")
     host = p.hostname or ""
+    if direct_provider(host, p.path):
+        return direct_provider(host, p.path), "https://" + host + p.path
     query = parse_qs(p.query)
     if host in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}:
         video = query.get("v", [""])[0] if p.path == "/watch" else ""
@@ -36,7 +40,82 @@ def source(link):
             return "Facebook", "https://www.facebook.com/watch/?v=" + ident
     if host == "commons.wikimedia.org" and re.fullmatch(r"/wiki/File:[^/?#]+", p.path):
         return "Wikimedia Commons", "https://commons.wikimedia.org" + p.path
-    raise ValueError("Use a YouTube video or playlist, Facebook video or reel, or Wikimedia Commons file link.")
+    raise ValueError("Use a YouTube video or playlist, Facebook video or reel, Wikimedia Commons file link, or public Wikimedia or Blender video file.")
+
+
+DIRECT_LIMIT = 160 * 1024**2
+DIRECT_EXTENSIONS = {"mp4", "webm", "ogv", "mov"}
+
+
+def direct_provider(host, path):
+    if path.rsplit(".", 1)[-1].lower() not in DIRECT_EXTENSIONS:
+        return None
+    if not re.fullmatch(r"/[A-Za-z0-9_./%+-]+", path) or any(
+        part in {".", ".."} for part in unquote(path).split("/")
+    ):
+        return None
+    if host == "upload.wikimedia.org" and path.startswith("/wikipedia/commons/"):
+        return "Wikimedia Commons"
+    if host == "download.blender.org" and path.startswith(("/demo/movies/", "/peach/bigbuckbunny_movies/")):
+        return "Blender"
+    return None
+
+
+def is_direct(url):
+    parsed = urlsplit(url)
+    return bool(direct_provider(parsed.hostname, parsed.path))
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def public_file(url, method):
+    opener = build_opener(NoRedirect())
+    return opener.open(Request(url, method=method, headers={
+        "User-Agent": "PublicMediaDesk/1.0 (https://public-media-desk.onrender.com)"
+    }), timeout=15)
+
+
+def direct_metadata(url, response):
+    extension = url.rsplit(".", 1)[-1].lower()
+    content_type = response.headers.get_content_type()
+    if not content_type.startswith("video/") and content_type not in {"application/octet-stream", "application/ogg"}:
+        raise ValueError("The source did not return a video file.")
+    size = response.headers.get("Content-Length")
+    if size and int(size) > DIRECT_LIMIT:
+        raise ValueError("The original video exceeds the 160 MB limit.")
+    title = unquote(url.rsplit("/", 1)[-1])
+    return title, extension, int(size) if size else None
+
+
+def inspect_direct(url):
+    with public_file(url, "HEAD") as response:
+        title, extension, size = direct_metadata(url, response)
+    detail = extension.upper()
+    if size:
+        detail += f" · {size / 1024**2:.1f} MB"
+    return {"state": "ready", "title": title, "item": url, "direct": True,
+            "variants": [{"group": "Video", "title": "Original file", "detail": detail,
+                          "variant": "source"}]}
+
+
+def save_direct(url, folder, deadline):
+    with public_file(url, "GET") as response:
+        title, extension, expected_size = direct_metadata(url, response)
+        stem = re.sub(r"[^A-Za-z0-9._-]", "_", title.rsplit(".", 1)[0]).strip(".")
+        path = folder / f"{stem[:110] or 'video'}.{extension}"
+        total = 0
+        with path.open("wb") as target:
+            while chunk := response.read(128 * 1024):
+                total += len(chunk)
+                if total > DIRECT_LIMIT or time.monotonic() > deadline:
+                    raise ValueError("Time or storage limit reached.")
+                target.write(chunk)
+        if not total or (expected_size is not None and total != expected_size):
+            raise ValueError("The provider returned an incomplete video file.")
+    return path
 
 
 def options(platform, extension, quality, playlists, selector=None):
@@ -84,6 +163,8 @@ def failure_kind(stderr):
 
 
 def inspect_link(platform, url):
+    if is_direct(url):
+        return inspect_direct(url)
     # Keep inspection metadata-only and apply the same public visibility rules as downloads.
     args = options(platform, "original", "best", False)
     args = args[:args.index("--no-simulate")] + args[args.index("--match-filters"):args.index("-f")]

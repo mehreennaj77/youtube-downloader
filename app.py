@@ -13,7 +13,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from flask import Flask, abort, jsonify, render_template, request, send_file
-from media import AUDIO, VIDEO, HEIGHTS, source, options, inspect_link, failure_kind
+from media import AUDIO, VIDEO, HEIGHTS, source, options, inspect_link, failure_kind, is_direct, save_direct
 
 app = Flask(__name__, template_folder=".")
 app.config["MAX_CONTENT_LENGTH"] = 24000
@@ -75,22 +75,32 @@ def work(key, links, ext, quality, playlists, selector=None):
             update(key, message=f"{platform} · link {index} of {len(links)}")
             part = folder / str(index)
             part.mkdir()
-            args = options(platform, ext, quality, playlists, selector)
-            code = run_link(args + ["--", url], part, deadline)
-            manifest = part / "completed.jsonl"
-            kind = failure_kind((part / "extractor.log").read_text(errors="replace"))
-            if code and not manifest.exists() and kind == "temporary":
-                update(key, message=f"{platform} · retrying interrupted transfer")
-                code = run_link(args + ["--downloader", "m3u8:ffmpeg", "--", url], part, deadline)
+            if is_direct(url):
+                try:
+                    produced = [save_direct(url, part, deadline)]
+                except (OSError, ValueError) as err:
+                    message = str(err) if isinstance(err, ValueError) else "The public video file could not be fetched."
+                    notices.append(f"Link {index} · {message}")
+                    produced = []
+                code = 0
+                kind = "unavailable"
+            else:
+                args = options(platform, ext, quality, playlists, selector)
+                code = run_link(args + ["--", url], part, deadline)
+                manifest = part / "completed.jsonl"
                 kind = failure_kind((part / "extractor.log").read_text(errors="replace"))
-            produced = []
-            if manifest.exists():
-                for line in manifest.read_text().splitlines():
-                    path = (part / json.loads(line)).resolve()
-                    if path.parent == part and path.is_file() and path not in produced:
-                        produced.append(path)
+                if code and not manifest.exists() and kind == "temporary":
+                    update(key, message=f"{platform} · retrying interrupted transfer")
+                    code = run_link(args + ["--downloader", "m3u8:ffmpeg", "--", url], part, deadline)
+                    kind = failure_kind((part / "extractor.log").read_text(errors="replace"))
+                produced = []
+                if manifest.exists():
+                    for line in manifest.read_text().splitlines():
+                        path = (part / json.loads(line)).resolve()
+                        if path.parent == part and path.is_file() and path not in produced:
+                            produced.append(path)
             files.extend(produced)
-            if code or not produced:
+            if (code or not produced) and not is_direct(url):
                 message = {
                     "restricted": f"{platform} denied anonymous access for some or all items.",
                     "rate_limit": f"{platform} is limiting requests. Try again later.",
@@ -180,6 +190,8 @@ def create():
         if selector and (len(links) != 1 or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}(?:\+ba)?", selector)):
             raise ValueError("Choose a valid source variant.")
         ext, quality = data.get("format"), data.get("quality")
+        if ext != "original" and any(is_direct(url) for _, url in links):
+            raise ValueError("Direct public video files are available in their original format.")
         if ext not in AUDIO + VIDEO or quality not in HEIGHTS:
             raise ValueError("Choose a listed format and quality.")
     except ValueError as err:
