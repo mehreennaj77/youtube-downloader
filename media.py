@@ -56,7 +56,11 @@ def options(platform, extension, quality, playlists, selector=None):
     cap = "" if quality == "best" else "[height<=" + quality + "]"
     cmd += ["-f", selector or ("bv*" + cap + "+ba/b" + cap + "/bv" + cap + "/ba" if quality == "best" else "bv*" + cap + "+ba/b" + cap + "/bv" + cap)]
     if extension != "original":
-        cmd += ["--recode-video", extension]
+        cmd += [
+            "--recode-video", extension,
+            "--postprocessor-args", "VideoConvertor+ffmpeg_i:-threads 2 -filter_threads 1",
+            "--postprocessor-args", "VideoConvertor+ffmpeg_o:-threads 2",
+        ]
     return cmd
 
 
