@@ -56,10 +56,13 @@ def options(platform, extension, quality, playlists, selector=None):
     cap = "" if quality == "best" else "[height<=" + quality + "]"
     cmd += ["-f", selector or ("bv*" + cap + "+ba/b" + cap + "/bv" + cap + "/ba" if quality == "best" else "bv*" + cap + "+ba/b" + cap + "/bv" + cap)]
     if extension != "original":
+        encoder_args = "-threads 2"
+        if extension in {"mp4", "mov"}:
+            encoder_args += " -c:v libx264 -preset ultrafast -tune zerolatency"
         cmd += [
             "--recode-video", extension,
             "--postprocessor-args", "VideoConvertor+ffmpeg_i:-threads 2 -filter_threads 1",
-            "--postprocessor-args", "VideoConvertor+ffmpeg_o:-threads 2",
+            "--postprocessor-args", "VideoConvertor+ffmpeg_o:" + encoder_args,
         ]
     return cmd
 
