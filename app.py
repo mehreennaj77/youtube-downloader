@@ -21,6 +21,22 @@ root = Path(tempfile.mkdtemp(prefix="public-media-"))
 jobs = {}
 lock = threading.Lock()
 busy = threading.BoundedSemaphore(1)
+cooldowns = {}
+RATE_LIMIT_PAUSE = 300
+
+
+def pause_provider(platform, reason):
+    if reason == "rate_limit":
+        with lock:
+            cooldowns[platform] = time.monotonic() + RATE_LIMIT_PAUSE
+
+
+def remaining_pause(platform):
+    return max(0, int(cooldowns.get(platform, 0) - time.monotonic() + 0.999))
+
+
+def rate_limit_message(platform, seconds):
+    return f"{platform} rate-limited this server. Try again in about {(seconds + 59) // 60} minute(s)."
 
 
 def reap():
@@ -70,9 +86,16 @@ def work(key, links, ext, quality, playlists, selector=None):
     files = []
     notices = []
     deadline = time.monotonic() + 600
+    failure_reason = None
     try:
         for index, (platform, url) in enumerate(links, 1):
             update(key, message=f"{platform} · link {index} of {len(links)}")
+            with lock:
+                pause = remaining_pause(platform)
+            if pause and not is_direct(url):
+                failure_reason = "rate_limit"
+                notices.append(f"Link {index} · {rate_limit_message(platform, pause)}")
+                continue
             part = folder / str(index)
             part.mkdir()
             if is_direct(url):
@@ -101,6 +124,9 @@ def work(key, links, ext, quality, playlists, selector=None):
                             produced.append(path)
             files.extend(produced)
             if (code or not produced) and not is_direct(url):
+                pause_provider(platform, kind)
+                if kind in {"restricted", "rate_limit"}:
+                    failure_reason = kind
                 message = {
                     "restricted": f"{platform} denied anonymous access for some or all items.",
                     "rate_limit": f"{platform} is limiting requests. Try again later.",
@@ -126,7 +152,7 @@ def work(key, links, ext, quality, playlists, selector=None):
         update(key, state="ready", message=f"{len(files)} file(s) ready.", file=result, notices=notices)
     except Exception as err:
         shutil.rmtree(folder, ignore_errors=True)
-        update(key, state="failed", message=str(err) if isinstance(err, ValueError) else "Processing failed.", notices=notices)
+        update(key, state="failed", message=str(err) if isinstance(err, ValueError) else "Processing failed.", notices=notices, reason=failure_reason)
     finally:
         update(key, expires=time.monotonic() + 600)
         busy.release()
@@ -158,6 +184,10 @@ def inspect_media():
             del scans[old]
         if url in scans:
             return jsonify(scans[url]["result"])
+        pause = remaining_pause(platform)
+        if pause and not is_direct(url):
+            return jsonify(state="failed", provider=platform, reason="rate_limit",
+                           error=rate_limit_message(platform, pause), retry_after=pause)
         if not scan_slot.acquire(blocking=False):
             return jsonify(error="Two links are being checked. Try again shortly."), 429
         if len(scans) >= 120:
@@ -171,6 +201,10 @@ def inspect_media():
             result = {"state": "failed", "error": "The provider did not return public formats. Try another public link."}
         finally:
             scan_slot.release()
+        if result.get("reason") == "rate_limit":
+            pause_provider(platform, "rate_limit")
+            app.logger.warning("%s extractor reported HTTP 429; pausing provider requests", platform)
+            result.update(error=rate_limit_message(platform, RATE_LIMIT_PAUSE), retry_after=RATE_LIMIT_PAUSE)
         with lock:
             scans[url] = {"expires": time.monotonic() + (120 if result["state"] == "ready" else 15),
                           "result": dict(result, provider=platform)}
@@ -215,7 +249,7 @@ def status(key):
         job = jobs.get(key)
         if job is None:
             abort(404)
-        return {k: v for k, v in job.items() if k in {"state", "message", "notices"}}
+        return {k: v for k, v in job.items() if k in {"state", "message", "notices", "reason"}}
 
 
 @app.get("/jobs/<key>/file")

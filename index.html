@@ -30,8 +30,25 @@ async function post(path,params){const response=await fetch(path,{method:'POST',
 async function download(links,format='original',variant='',playlist=false){
  if(downloading)return;downloading=true;document.querySelectorAll('#results button').forEach(b=>b.disabled=true);job.textContent='Preparing your download…';job.scrollIntoView({block:'nearest'});
  try{const start=await post('/jobs',{links,format,variant,quality:'best',playlist:playlist?'on':''});const path='/jobs/'+start.id;
- while(true){await delay(1500);const r=await fetch(path,{cache:'no-store'});if(!r.ok)throw Error('Download expired or service restarted.');const data=await r.json();job.textContent=[data.message,...(data.notices||[])].join(' ');if(data.state==='failed'){if(variant)job.append(action('Try best available format',null,()=>download(links,format,'',playlist)));break}if(data.state==='ready'){const a=element('a','Save download ↓','dl');a.href=path+'/file';job.append(element('br'),a);break}}}
+ while(true){await delay(1500);const r=await fetch(path,{cache:'no-store'});if(!r.ok)throw Error('Download expired or service restarted.');const data=await r.json();job.textContent=[data.message,...(data.notices||[])].join(' ');if(data.state==='failed'){if(['restricted','rate_limit'].includes(data.reason)&&links.split('\n').some(link=>provider(new URL(link))[0]==='YouTube'))offerYouTubeFallback(job);
+ else if(variant)job.append(action('Try best available format',null,()=>download(links,format,'',playlist)));break}if(data.state==='ready'){const a=element('a','Save download ↓','dl');a.href=path+'/file';job.append(element('br'),a);break}}}
  catch(e){job.textContent=e.message}finally{downloading=false;document.querySelectorAll('#results button').forEach(b=>b.disabled=false)}
+}
+function offerYouTubeFallback(container){
+ const panel=element('div');
+ panel.append(element('p','If the creator supplies a copy on Wikimedia Commons or Blender, use that link to download it here.','note'));
+ const useSource=action('Use an alternate source',null,()=>{
+   input.value='';
+   schedule();
+   input.focus();
+   input.placeholder='Paste the creator’s alternate video link…';
+ });
+ useSource.disabled=false;
+ panel.append(useSource);
+ for(const [title,href] of [['Download your own upload in YouTube Studio','https://studio.youtube.com/'],['Export your uploads with Google Takeout','https://takeout.google.com/']]){
+   const link=element('a',title,'dl');link.href=href;link.target='_blank';link.rel='noopener noreferrer';panel.append(link);
+ }
+ container.append(panel);
 }
 function show(card,data,url){
  card.append(element('h2',data.title));
@@ -56,16 +73,9 @@ async function inspect(rev){
  try{const url=new URL(link);const [name,color]=provider(url);card.style.setProperty('--accent',color);hero.style.setProperty('--accent',color);card.append(element('div',name,'provider'));note=element('p','Checking public formats…','note');note.setAttribute('role','status');card.append(note);
  for(let i=0;i<90;i++){const data=await post('/inspect',{link});if(rev!==version)return;if(data.state==='failed'){
   note.remove();card.append(element('p',data.error,'note'));
-  if(data.reason!=='restricted')card.append(action('Retry',null,schedule));
+  if(!['restricted','rate_limit'].includes(data.reason))card.append(action('Retry',null,schedule));
   const original=element('a','Open on '+name,'dl');original.href=url.href;original.target='_blank';original.rel='noopener noreferrer';card.append(original);
-  if(data.reason==='rate_limit'&&name==='YouTube'){
-    const local=element('a','Run the downloader locally','dl');
-    local.href='https://github.com/mehreennaj77/youtube-downloader#run-locally';local.target='_blank';local.rel='noopener noreferrer';card.append(local);
-  }
-  if(data.reason==='restricted'&&name==='YouTube'){
-    const studio=element('a','Download your own uploads in YouTube Studio','dl');
-    studio.href='https://studio.youtube.com/';studio.target='_blank';studio.rel='noopener noreferrer';card.append(studio);
-  }
+  if(name==='YouTube')offerYouTubeFallback(card);
   break;
  }if(data.state==='ready'){note.remove();show(card,data,link);ready.push(link);break}if(i===89)throw Error('Inspection timed out.');await delay(1100);if(rev!==version)return}
  }catch(e){if(rev!==version)return;if(note)note.remove();card.append(element('p',e instanceof TypeError?'Enter a complete HTTPS link.':e.message,'note'),action('Retry',null,schedule))}

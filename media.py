@@ -148,7 +148,7 @@ def options(platform, extension, quality, playlists, selector=None):
 
 def failure_kind(stderr):
     message = stderr.lower()
-    if any(term in message for term in ("429", "too many requests", "rate limit")):
+    if re.search(r"(?:http(?: error| status(?: code)?)?[: ]+429\b|\b429[ :]+too many requests\b|\btoo many requests\b)", message):
         return "rate_limit"
     if any(term in message for term in ("not a bot", "sign in", "log in", "login",
                                          "403 forbidden", "http error 403", "private video",
@@ -183,8 +183,8 @@ def inspect_link(platform, url):
             kind = "temporary"
         if kind != "temporary" or attempt == 1:
             messages = {
-                "restricted": f"{platform} requires sign-in or denied anonymous access from Render.",
-                "rate_limit": f"{platform} is limiting requests from Render. Try again later.",
+                "restricted": f"{platform} requires sign-in or denied anonymous requests to the downloader.",
+                "rate_limit": f"{platform} returned HTTP 429 (Too Many Requests).",
                 "temporary": f"{platform} did not respond after two attempts.",
                 "unavailable": "No public download variants were returned for this link.",
             }
